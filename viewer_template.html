@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="description" content="">
+  <meta name="author" content="">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Point Cloud Viewer</title>
+
+  <link rel="stylesheet" type="text/css" href="./libs/potree/potree.css">
+  <link rel="stylesheet" type="text/css" href="./libs/jquery-ui/jquery-ui.min.css">
+  <link rel="stylesheet" type="text/css" href="./libs/openlayers3/ol.css">
+  <link rel="stylesheet" type="text/css" href="./libs/spectrum/spectrum.css">
+  <link rel="stylesheet" type="text/css" href="./libs/jstree/themes/mixed/style.css">
+
+  <style>
+    html, body { width:100%; height:100%; margin:0; overflow:hidden; background:#111a1f; }
+    #potree_sidebar_container, #potree_quick_buttons { display:none !important; }
+    #potree_render_area { background:#111a1f; }
+
+    #client_top_right { position:absolute; top:10px; right:14px; z-index:10001; font-family:Arial,Helvetica,sans-serif; }
+    #client_language { display:flex; background:rgba(255,255,255,.94); border:1px solid rgba(35,45,50,.10); border-radius:8px; padding:2px; box-shadow:0 2px 10px rgba(0,0,0,.12); }
+    .client-lang-button { border:0; background:transparent; color:#59656b; font-size:11px; font-weight:700; padding:6px 9px; border-radius:6px; cursor:pointer; }
+    .client-lang-button.active { background:#42545d; color:#fff; }
+
+    #client_bottom_tools { position:absolute; left:50%; bottom:20px; transform:translateX(-50%); z-index:10001; display:flex; align-items:center; gap:8px; font-family:Arial,Helvetica,sans-serif; }
+    .client-tool-group { position:relative; display:flex; align-items:center; background:rgba(255,255,255,.96); border:1px solid rgba(35,45,50,.10); border-radius:8px; box-shadow:0 3px 14px rgba(0,0,0,.16); overflow:visible; }
+    .client-icon-button { width:58px; height:58px; border:0; background:transparent; color:#202a2f; display:flex; align-items:center; justify-content:center; cursor:pointer; position:relative; }
+    .client-icon-button + .client-icon-button { border-left:1px solid #e2e5e6; }
+    .client-icon-button:hover { background:#f3f5f5; }
+    .client-icon-button.active { background:#40545d; color:#fff; }
+    .client-icon-button svg { width:29px; height:29px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+
+    #camera_mode_wrap { position:relative; }
+    .client-screen-button { width:62px; }
+    .client-screen-button svg { width:27px; height:27px; }
+    .client-chevron { width:0 !important; height:0 !important; margin-left:5px; border-left:4px solid transparent; border-right:4px solid transparent; border-top:5px solid currentColor; }
+    #camera_mode_menu { position:absolute; left:0; bottom:calc(100% + 7px); min-width:165px; padding:6px; background:rgba(255,255,255,.98); border:1px solid rgba(35,45,50,.10); border-radius:8px; box-shadow:0 5px 18px rgba(0,0,0,.18); display:none; }
+    #client_screen_button.open + #camera_mode_menu { display:block; }
+    .camera-menu-option { display:block; width:100%; text-align:left; border:0; background:transparent; color:#303b40; font-size:14px; font-weight:500; padding:11px 12px; border-radius:6px; cursor:pointer; }
+    .camera-menu-option:hover { background:#f1f3f3; }
+    .camera-menu-option.active { background:#eef1f1; font-weight:650; }
+
+    /* Measurement mode picker: opens above the Measure button and lets the user
+       choose Freehand / Horizontal / Vertical before an insertion starts. */
+    #measure_mode_menu { position:absolute; left:0; bottom:calc(100% + 7px); min-width:180px; padding:6px; background:rgba(255,255,255,.98); border:1px solid rgba(35,45,50,.10); border-radius:8px; box-shadow:0 5px 18px rgba(0,0,0,.18); display:none; z-index:10002; }
+    #measure_mode_menu.open { display:block; }
+    .measure-menu-option { display:flex; align-items:center; gap:10px; width:100%; text-align:left; border:0; background:transparent; color:#303b40; font-size:14px; font-weight:500; padding:10px 12px; border-radius:6px; cursor:pointer; }
+    .measure-menu-option:hover { background:#f1f3f3; }
+    .measure-menu-option.active { background:#eef1f1; font-weight:650; }
+    .measure-menu-swatch { width:11px; height:11px; border-radius:50%; flex:0 0 auto; box-shadow:inset 0 0 0 1px rgba(0,0,0,.15); }
+
+    #client_settings_panel { position:absolute; left:50%; bottom:92px; transform:translateX(38px); z-index:10003; width:270px; padding:14px 15px; background:rgba(255,255,255,.98); border:1px solid rgba(35,45,50,.10); border-radius:10px; box-shadow:0 7px 24px rgba(0,0,0,.20); font-family:Arial,Helvetica,sans-serif; color:#303b40; display:none; }
+    #client_settings_panel.open { display:block; }
+    .settings-title { font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; margin-bottom:12px; color:#4b575d; }
+    .settings-section { padding:10px 0; border-top:1px solid #eceeef; }
+    .settings-section:first-of-type { border-top:0; padding-top:0; }
+    .settings-label { display:flex; justify-content:space-between; align-items:center; font-size:12px; font-weight:600; color:#536067; margin-bottom:8px; }
+    .settings-label span:last-child { font-variant-numeric:tabular-nums; color:#2f3a3f; }
+    .settings-segment { display:flex; background:#f2f4f4; border:1px solid #dfe3e4; border-radius:7px; padding:2px; }
+    .settings-segment button { flex:1; border:0; background:transparent; color:#536067; font-size:12px; font-weight:600; padding:7px 10px; border-radius:5px; cursor:pointer; }
+    .settings-segment button.active { background:#42545d; color:#fff; box-shadow:0 1px 2px rgba(0,0,0,.10); }
+    .settings-range { width:100%; height:4px; margin:5px 0 2px; accent-color:#42545d; cursor:pointer; }
+    .client-utility-group .client-icon-button { width:58px; }
+
+    @media(max-width:700px){
+      #client_bottom_tools { bottom:10px; }
+      #client_settings_panel { left:auto; right:10px; transform:none; bottom:72px; width:245px; }
+      .client-icon-button, .client-utility-group .client-icon-button { width:50px; height:50px; }
+    }
+  </style>
+</head>
+<body>
+  <script src="./libs/jquery/jquery-3.1.1.min.js"></script>
+  <script src="./libs/spectrum/spectrum.js"></script>
+  <script src="./libs/jquery-ui/jquery-ui.min.js"></script>
+  <script src="./libs/other/BinaryHeap.js"></script>
+  <script src="./libs/tween/tween.min.js"></script>
+  <script src="./libs/d3/d3.js"></script>
+  <script src="./libs/proj4/proj4.js"></script>
+  <script src="./libs/openlayers3/ol.js"></script>
+  <script src="./libs/i18next/i18next.js"></script>
+  <script src="./libs/jstree/jstree.js"></script>
+  <script src="./libs/potree/potree.js"></script>
+  <script src="./libs/plasio/js/laslaz.js"></script>
+
+  <div class="potree_container" style="position:absolute;width:100%;height:100%;left:0;top:0;">
+    <div id="potree_render_area"></div>
+    <div id="potree_sidebar_container"></div>
+
+    <div id="client_top_right">
+      <div id="client_language">
+        <button id="client_lang_en" class="client-lang-button active" type="button">ENG</button>
+        <button id="client_lang_fr" class="client-lang-button" type="button">FR</button>
+      </div>
+    </div>
+
+    <div id="client_bottom_tools">
+      <div class="client-tool-group">
+        <button id="client_measure" class="client-icon-button" type="button" aria-label="Measure" title="Measure" aria-haspopup="true" aria-expanded="false">
+          <svg viewBox="0 0 32 32"><path d="M5 24L24 5"/><path d="M7 26L26 7"/><path d="M7 22l3 3M10 19l3 3M13 16l3 3M16 13l3 3M19 10l3 3M22 7l3 3"/></svg>
+        </button>
+        <button id="client_box" class="client-icon-button" type="button" aria-label="Section Box" title="Section Box">
+          <svg viewBox="0 0 32 32"><path d="M6 10l10-5 10 5-10 5-10-5z"/><path d="M6 10v12l10 5 10-5V10"/><path d="M16 15v12"/></svg>
+        </button>
+
+        <div id="measure_mode_menu" role="menu">
+          <button class="measure-menu-option active" type="button" data-mode="freehand" role="menuitem">
+            <span class="measure-menu-swatch" style="background:#ff3232;"></span>
+            <span class="measure-menu-label">Freehand</span>
+          </button>
+          <button class="measure-menu-option" type="button" data-mode="horizontal" role="menuitem">
+            <span class="measure-menu-swatch" style="background:#2f6fff;"></span>
+            <span class="measure-menu-label">Horizontal</span>
+          </button>
+          <button class="measure-menu-option" type="button" data-mode="vertical" role="menuitem">
+            <span class="measure-menu-swatch" style="background:#22b14c;"></span>
+            <span class="measure-menu-label">Vertical</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="client-tool-group" id="camera_mode_wrap">
+        <button id="client_screen_button" class="client-icon-button client-screen-button" type="button" aria-label="Camera mode" title="Camera mode" aria-expanded="false">
+          <svg viewBox="0 0 32 32"><rect x="5" y="6" width="22" height="15" rx="1.5"/><path d="M12 26h8M16 21v5"/></svg><span class="client-chevron"></span>
+        </button>
+        <div id="camera_mode_menu">
+          <button id="client_perspective" class="camera-menu-option active" type="button">Perspective</button>
+          <button id="client_orthographic" class="camera-menu-option" type="button">Orthographic</button>
+        </div>
+      </div>
+
+      <div class="client-tool-group client-utility-group">
+        <button id="client_settings_button" class="client-icon-button" type="button" aria-label="Settings" title="Settings" aria-expanded="false">
+          <svg viewBox="0 0 32 32"><path d="M13.4 4.7h5.2l.8 3.1c.7.3 1.4.7 2 1.2l3.1-.8 2.6 4.5-2.3 2.2c.1.4.1.9.1 1.4s0 .9-.1 1.4l2.3 2.2-2.6 4.5-3.1-.8c-.6.5-1.3.9-2 1.2l-.8 3.1h-5.2l-.8-3.1c-.7-.3-1.4-.7-2-1.2l-3.1.8-2.6-4.5 2.3-2.2c-.1-.4-.1-.9-.1-1.4s0-.9.1-1.4l-2.3-2.2 2.6-4.5 3.1.8c.6.5 1.3.9 2 1.2l.8-3.1z"/><circle cx="16" cy="16" r="4"/></svg>
+        </button>
+        <button id="client_fullscreen" class="client-icon-button" type="button" aria-label="Full screen" title="Full screen">
+          <svg viewBox="0 0 32 32"><path d="M11 5H5v6M21 5h6v6M27 21v6h-6M5 21v6h6"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div id="client_settings_panel">
+      <div class="settings-title">Settings</div>
+      <div class="settings-section">
+        <div class="settings-label">Measurement Units</div>
+        <div class="settings-segment"><button id="settings_unit_m" class="active" type="button">m</button><button id="settings_unit_in" type="button">in</button></div>
+      </div>
+      <div class="settings-section">
+        <div class="settings-label"><span>Point Budget</span><span id="point_budget_value">2.0M</span></div>
+        <input id="point_budget_slider" class="settings-range" type="range" min="100000" max="10000000" step="100000" value="2000000">
+      </div>
+      <div class="settings-section">
+        <div class="settings-label"><span>Point Size</span><span id="point_size_value">1.0</span></div>
+        <input id="point_size_slider" class="settings-range" type="range" min="0.5" max="5" step="0.1" value="1">
+      </div>
+      <div class="settings-section">
+        <div class="settings-label">Background</div>
+        <div class="settings-segment"><button id="settings_bg_normal" class="active" type="button">Normal</button><button id="settings_bg_white" type="button">White</button></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    window.viewer = new Potree.Viewer(document.getElementById("potree_render_area"));
+
+    viewer.setEDLEnabled(true);
+    viewer.setFOV(60);
+    viewer.setPointBudget(2000000);
+    viewer.loadSettingsFromURL();
+    viewer.setDescription("");
+
+    let measurementUnit = "m";
+    let settingsOpen = false;
+    let currentLanguage = "en";
+
+    // Currently selected measurement mode. Persists across insertions so that
+    // re-clicking "Measure" after a completed measurement keeps using the
+    // last chosen mode until the user explicitly picks another one.
+    let measurementMode = "freehand";
+
+    // Real geometric colors applied to the measurement spheres/edges, keyed
+    // by mode. These are not just visual - see applyMeasurementColor().
+    const MEASUREMENT_MODE_COLORS = {
+      freehand: 0xff3232,   // red - unrestricted 3D measurement
+      horizontal: 0x2f6fff, // blue - endpoint Z locked to the start point
+      vertical: 0x22b14c    // green - endpoint X/Y locked to the start point
+    };
+
+    const translations = {
+      en: { measure:"Measure", sectionBox:"Section Box", perspective:"Perspective", orthographic:"Orthographic", settings:"Settings", measurementUnits:"Measurement Units", pointBudget:"Point Budget", pointSize:"Point Size", background:"Background", normal:"Normal", white:"White", modeFreehand:"Freehand", modeHorizontal:"Horizontal", modeVertical:"Vertical" },
+      fr: { measure:"Mesurer", sectionBox:"Boîte de coupe", perspective:"Perspective", orthographic:"Orthographique", settings:"Paramètres", measurementUnits:"Unités de mesure", pointBudget:"Budget de points", pointSize:"Taille des points", background:"Arrière-plan", normal:"Normal", white:"Blanc", modeFreehand:"Main levée", modeHorizontal:"Horizontale", modeVertical:"Verticale" }
+    };
+
+    function addCommas(value) {
+      return Potree.utils && Potree.utils.addCommas ? Potree.utils.addCommas(value) : String(value);
+    }
+
+    function formatInchesFraction(distanceMeters) {
+      const totalInches = distanceMeters * 39.37007874015748;
+      const sign = totalInches < 0 ? "-" : "";
+      const absolute = Math.abs(totalInches);
+      const whole = Math.floor(absolute);
+      let sixteenths = Math.round((absolute - whole) * 16);
+      if (sixteenths === 16) return sign + (whole + 1) + '"';
+      if (sixteenths === 0) return sign + whole + '"';
+      let n = sixteenths;
+      let d = 16;
+      while (n % 2 === 0 && d % 2 === 0) { n /= 2; d /= 2; }
+      return sign + (whole > 0 ? whole + " " : "") + n + "/" + d + '"';
+    }
+
+    function formatMeasurementDistance(meters) {
+      return measurementUnit === "m"
+        ? addCommas(Number(meters).toFixed(3)) + " m"
+        : formatInchesFraction(meters);
+    }
+
+    function refreshMeasurementLabels() {
+      if (!viewer.scene || !viewer.scene.measurements) return;
+      for (const measurement of viewer.scene.measurements) {
+        if (!measurement.edgeLabels || !measurement.points) continue;
+        for (let i = 0; i < measurement.edgeLabels.length; i++) {
+          const p1 = measurement.points[i];
+          const p2 = measurement.points[i + 1];
+          if (!p1 || !p2) continue;
+          const a = p1.position || p1;
+          const b = p2.position || p2;
+          measurement.edgeLabels[i].setText(formatMeasurementDistance(a.distanceTo(b)));
+        }
+      }
+    }
+
+    function setMeasurementUnit(unit) {
+      measurementUnit = unit;
+      document.getElementById("settings_unit_m").classList.toggle("active", unit === "m");
+      document.getElementById("settings_unit_in").classList.toggle("active", unit === "in");
+      if (viewer.setLengthUnitAndDisplayUnit) viewer.setLengthUnitAndDisplayUnit("m", unit === "in" ? "in" : "m");
+      refreshMeasurementLabels();
+    }
+
+    function applyPointBudget(value) {
+      const budget = parseInt(value, 10);
+      viewer.setPointBudget(budget);
+      document.getElementById("point_budget_value").textContent = (budget / 1000000).toFixed(1) + "M";
+    }
+
+    function applyPointSize(value) {
+      const size = parseFloat(value);
+      for (const pointcloud of viewer.scene.pointclouds) {
+        if (pointcloud && pointcloud.material) pointcloud.material.size = size;
+      }
+      document.getElementById("point_size_value").textContent = size.toFixed(1);
+    }
+
+    function setBackgroundMode(mode) {
+      const white = mode === "white";
+      const area = document.getElementById("potree_render_area");
+      if (white) {
+        viewer.setBackground("white");
+        area.style.background = "#ffffff";
+      } else {
+        viewer.setBackground("gradient");
+        area.style.background = "#111a1f";
+      }
+      document.getElementById("settings_bg_normal").classList.toggle("active", !white);
+      document.getElementById("settings_bg_white").classList.toggle("active", white);
+    }
+
+    function toggleSettings(force) {
+      settingsOpen = force === undefined ? !settingsOpen : force;
+      document.getElementById("client_settings_panel").classList.toggle("open", settingsOpen);
+      document.getElementById("client_settings_button").classList.toggle("active", settingsOpen);
+      document.getElementById("client_settings_button").setAttribute("aria-expanded", String(settingsOpen));
+    }
+
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) {
+        if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+      } else if (document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+
+    function setCameraMode(mode) {
+      const orthographic = mode === "orthographic";
+      if (viewer.scene.cameraMode !== undefined && Potree.CameraMode) {
+        viewer.scene.cameraMode = orthographic ? Potree.CameraMode.ORTHOGRAPHIC : Potree.CameraMode.PERSPECTIVE;
+      }
+      document.getElementById("client_perspective").classList.toggle("active", !orthographic);
+      document.getElementById("client_orthographic").classList.toggle("active", orthographic);
+    }
+
+    function setLanguage(lang) {
+      const t = translations[lang] || translations.en;
+      currentLanguage = translations[lang] ? lang : "en";
+      document.getElementById("client_lang_en").classList.toggle("active", lang === "en");
+      document.getElementById("client_lang_fr").classList.toggle("active", lang === "fr");
+      document.getElementById("client_measure").title = t.measure;
+      document.getElementById("client_box").title = t.sectionBox;
+      document.querySelector('.measure-menu-option[data-mode="freehand"] .measure-menu-label').textContent = t.modeFreehand;
+      document.querySelector('.measure-menu-option[data-mode="horizontal"] .measure-menu-label').textContent = t.modeHorizontal;
+      document.querySelector('.measure-menu-option[data-mode="vertical"] .measure-menu-label').textContent = t.modeVertical;
+      document.querySelectorAll(".settings-section")[0].querySelector(".settings-label").textContent = t.measurementUnits;
+      document.querySelectorAll(".settings-section")[1].querySelector(".settings-label span").textContent = t.pointBudget;
+      document.querySelectorAll(".settings-section")[2].querySelector(".settings-label span").textContent = t.pointSize;
+      document.querySelectorAll(".settings-section")[3].querySelector(".settings-label").textContent = t.background;
+      document.getElementById("settings_bg_normal").textContent = t.normal;
+      document.getElementById("settings_bg_white").textContent = t.white;
+      document.getElementById("client_perspective").textContent = t.perspective;
+      document.getElementById("client_orthographic").textContent = t.orthographic;
+      document.getElementById("client_settings_button").title = t.settings;
+    }
+
+    function closeCameraMenu() {
+      const button = document.getElementById("client_screen_button");
+      button.classList.remove("open");
+      button.setAttribute("aria-expanded", "false");
+    }
+
+    function closeMeasureMenu() {
+      measureModeMenu.classList.remove("open");
+      measureButton.setAttribute("aria-expanded", "false");
+    }
+
+    function toggleMeasureMenu() {
+      const open = !measureModeMenu.classList.contains("open");
+      closeCameraMenu();
+      toggleSettings(false);
+      measureModeMenu.classList.toggle("open", open);
+      measureButton.setAttribute("aria-expanded", String(open));
+    }
+
+    // Applies the mode's color to every part of the measurement that is
+    // visible: the spheres at each marker and the connecting edge(s). Potree
+    // creates a fresh sphere/edge per marker, so this is called both right
+    // after startInsertion() (covers the first marker) and again whenever a
+    // new marker is added (covers the second marker).
+    function applyMeasurementColor(measure, mode) {
+      const hex = MEASUREMENT_MODE_COLORS[mode];
+      if (measure.color && measure.color.set) measure.color.set(hex);
+      for (const sphere of measure.spheres) {
+        if (sphere.material && sphere.material.color) sphere.material.color.set(hex);
+      }
+      for (const edge of measure.edges) {
+        if (edge.material && edge.material.color) edge.material.color.set(hex);
+      }
+    }
+
+    // Wires the real 3D coordinate constraint for Horizontal/Vertical modes,
+    // and detects when a 2-point measurement has been completed so the
+    // toolbar button can deactivate itself.
+    //
+    // How it hooks in: Potree's own MeasuringTool already drags each new
+    // marker's sphere to the raw point-cloud intersection under the mouse
+    // (see Measure.addMarker's built-in 'drag' listener, which calls
+    // measure.setPosition(index, intersection)). We don't touch that code;
+    // instead, for every marker after the first we attach an *additional*
+    // 'drag' listener on the same sphere. Because event listeners fire in
+    // the order they were registered, ours always runs right after Potree's
+    // built-in one, so we can read the just-set raw position and immediately
+    // overwrite it with the constrained coordinate via the same public
+    // measure.setPosition() API Potree itself uses. The stored measurement
+    // point therefore always holds the constrained coordinates - never just
+    // a visual approximation.
+    function wireMeasurementConstraint(measure, mode) {
+      measure.addEventListener("marker_added", (event) => {
+        const sphere = event.sphere;
+        const index = measure.spheres.indexOf(sphere);
+
+        applyMeasurementColor(measure, mode);
+
+        if (index === measure.maxMarkers - 1) {
+          sphere.addEventListener("drop", () => finishMeasurement());
+        }
+
+        // The first marker is the freely chosen starting point (P1) - no
+        // constraint applies to it in any mode.
+        if (mode === "freehand" || index === 0) return;
+
+        sphere.addEventListener("drag", () => {
+          const startPoint = measure.points[0] && measure.points[0].position;
+          const rawPoint = measure.points[index] && measure.points[index].position;
+          if (!startPoint || !rawPoint) return;
+
+          const constrained = rawPoint.clone();
+          if (mode === "horizontal") {
+            // P2 = (rawPoint.x, rawPoint.y, startPoint.z)
+            constrained.z = startPoint.z;
+          } else if (mode === "vertical") {
+            // P2 = (startPoint.x, startPoint.y, rawPoint.z)
+            constrained.x = startPoint.x;
+            constrained.y = startPoint.y;
+          }
+
+          measure.setPosition(index, constrained);
+        });
+      });
+    }
+
+    function finishMeasurement() {
+      measureButton.classList.remove("active");
+    }
+
+    function startMeasurement(mode) {
+      if (!viewer.measuringTool) viewer.measuringTool = new Potree.MeasuringTool(viewer);
+
+      measurementMode = mode;
+      document.querySelectorAll(".measure-menu-option").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.mode === mode);
+      });
+
+      try {
+        // startInsertion() internally dispatches "cancel_insertions" (to
+        // cancel whatever tool was previously active), which our own
+        // "cancel_insertions" handler uses to clear the "active" class from
+        // both toolbar buttons. So the class must be (re)applied only after
+        // that cascade has already run - adding it beforehand would just
+        // have it wiped out synchronously.
+        const measure = viewer.measuringTool.startInsertion({
+          showDistances:true,
+          showArea:false,
+          showAngles:false,
+          showCoordinates:false,
+          showHeight:false,
+          showCircle:false,
+          showAzimuth:false,
+          showEdges:true,
+          closed:false,
+          maxMarkers:2,
+          name: mode === "horizontal" ? "Horizontal Distance" : (mode === "vertical" ? "Vertical Distance" : "Distance")
+        });
+
+        measureButton.classList.add("active");
+        applyMeasurementColor(measure, mode);
+        wireMeasurementConstraint(measure, mode);
+      } catch (error) {
+        measureButton.classList.remove("active");
+        console.error("Unable to start measurement insertion:", error);
+      }
+    }
+
+    // Initialize the Potree tools directly. This keeps the custom UI independent
+    // from Potree's sidebar/i18next GUI and preserves the original V3 insertion behavior.
+    viewer.measuringTool = new Potree.MeasuringTool(viewer);
+    viewer.volumeTool = new Potree.VolumeTool(viewer);
+    viewer.setClipTask(Potree.ClipTask.NONE);
+
+    setLanguage("en");
+    setMeasurementUnit("m");
+    setCameraMode("perspective");
+    setBackgroundMode("normal");
+    applyPointBudget(2000000);
+    applyPointSize(1.0);
+
+    viewer.scene.addEventListener("pointcloud_added", () => {
+      applyPointSize(parseFloat(document.getElementById("point_size_slider").value));
+    });
+
+    viewer.addEventListener("update", refreshMeasurementLabels);
+
+    const measureButton = document.getElementById("client_measure");
+    const boxButton = document.getElementById("client_box");
+    const measureModeMenu = document.getElementById("measure_mode_menu");
+
+    measureButton.addEventListener("click", e => {
+      e.stopPropagation();
+      toggleMeasureMenu();
+    });
+
+    document.querySelectorAll(".measure-menu-option").forEach(btn => {
+      btn.addEventListener("click", e => {
+        e.stopPropagation();
+        closeMeasureMenu();
+        startMeasurement(btn.dataset.mode);
+      });
+    });
+
+    boxButton.addEventListener("click", () => {
+      if (!viewer.volumeTool) viewer.volumeTool = new Potree.VolumeTool(viewer);
+      boxButton.classList.add("active");
+      try {
+        // Original V3-style section-box insertion: the box follows the mouse,
+        // the user clicks to place it, and Potree leaves it transformable.
+        viewer.volumeTool.startInsertion({ clip:true, name:"Section Box" });
+        viewer.setClipTask(Potree.ClipTask.SHOW_INSIDE);
+      } catch (error) {
+        boxButton.classList.remove("active");
+        console.error("Unable to start section box insertion:", error);
+      }
+    });
+
+    if (viewer.measuringTool && viewer.measuringTool.addEventListener) {
+      viewer.measuringTool.addEventListener("insertion_finished", () => measureButton.classList.remove("active"));
+    }
+
+    viewer.addEventListener("cancel_insertions", () => {
+      measureButton.classList.remove("active");
+      boxButton.classList.remove("active");
+    });
+
+    document.getElementById("settings_unit_m").addEventListener("click", () => setMeasurementUnit("m"));
+    document.getElementById("settings_unit_in").addEventListener("click", () => setMeasurementUnit("in"));
+    document.getElementById("point_budget_slider").addEventListener("input", e => applyPointBudget(e.target.value));
+    document.getElementById("point_size_slider").addEventListener("input", e => applyPointSize(e.target.value));
+    document.getElementById("settings_bg_normal").addEventListener("click", () => setBackgroundMode("normal"));
+    document.getElementById("settings_bg_white").addEventListener("click", () => setBackgroundMode("white"));
+
+    document.getElementById("client_settings_button").addEventListener("click", e => {
+      e.stopPropagation();
+      toggleSettings();
+    });
+    document.getElementById("client_fullscreen").addEventListener("click", e => {
+      e.stopPropagation();
+      toggleFullscreen();
+    });
+    document.getElementById("client_lang_en").addEventListener("click", () => setLanguage("en"));
+    document.getElementById("client_lang_fr").addEventListener("click", () => setLanguage("fr"));
+
+    document.getElementById("client_perspective").addEventListener("click", () => {
+      setCameraMode("perspective");
+      closeCameraMenu();
+    });
+    document.getElementById("client_orthographic").addEventListener("click", () => {
+      setCameraMode("orthographic");
+      closeCameraMenu();
+    });
+    document.getElementById("client_screen_button").addEventListener("click", e => {
+      e.stopPropagation();
+      const button = e.currentTarget;
+      const open = !button.classList.contains("open");
+      button.classList.toggle("open", open);
+      button.setAttribute("aria-expanded", String(open));
+    });
+
+    document.addEventListener("click", () => {
+      closeCameraMenu();
+      closeMeasureMenu();
+      toggleSettings(false);
+    });
+    document.getElementById("client_settings_panel").addEventListener("click", e => e.stopPropagation());
+    measureModeMenu.addEventListener("click", e => e.stopPropagation());
+
+    <!-- INCLUDE POINTCLOUD -->
+  </script>
+</body>
+</html>

@@ -1,0 +1,105 @@
+# Potree Measurement Tool — Freehand / Horizontal / Vertical
+
+This is a drop-in replacement for the existing `viewer_template.html` in the
+buyer's Potree project (`resources/page_template/viewer_template.html` in
+the PotreeConverter distribution). Nothing else in the project changes:
+copy this file over the existing one — the `./libs/...` paths, the
+`<!-- INCLUDE POINTCLOUD -->` placeholder, and every other file stay exactly
+where they are.
+
+## What changed
+
+The single `Measure` button now opens a small mode picker (styled to match
+the existing bottom toolbar) with three measurement modes:
+
+| Mode | Color | Constraint |
+|---|---|---|
+| Freehand | red | none — identical to the original 2-point measurement |
+| Horizontal | blue | endpoint Z is locked to the start point's Z (X/Y free) |
+| Vertical | green | endpoint X/Y are locked to the start point's X/Y (Z free) |
+
+Clicking a mode starts a normal Potree measurement insertion
+(`viewer.measuringTool.startInsertion(...)`, `maxMarkers:2`, same as
+before). The workflow is unchanged: click the start point, move the mouse,
+click the end point.
+
+## How the 3D constraint works
+
+This does **not** reimplement Potree's measurement/dragging logic, and does
+**not** just draw a line that looks horizontal or vertical. It hooks into
+Potree's own mechanism:
+
+- Potree's `Measure.addMarker()` already wires a `drag` listener on every
+  marker's sphere that sets the marker's position to the raw point-cloud
+  intersection under the mouse (`measure.setPosition(index, intersection)`).
+- For Horizontal/Vertical mode, an **additional** `drag` listener is
+  attached to the second marker's sphere (via the `marker_added` event).
+  Because event listeners fire in registration order, this listener always
+  runs immediately after Potree's own one, so it reads the just-set raw
+  position and overwrites it — through the same public `measure.setPosition()`
+  API Potree itself uses — with the constrained coordinate:
+  - Horizontal: `endpoint.z = startPoint.z` (X/Y untouched)
+  - Vertical: `endpoint.x = startPoint.x; endpoint.y = startPoint.y` (Z untouched)
+
+The stored measurement point — and therefore the distance calculation and
+the exported/serialized measurement — always contains the constrained
+coordinates. There is no separate "visual only" line.
+
+The start point (first click) is never constrained in any mode: it's the
+freely chosen reference the second point is measured against.
+
+## Coloring
+
+Potree re-applies `measure.color` to every sphere/edge material on every
+render frame (`Measure.update()`), so setting `measure.color` once per mode
+is enough for the geometry to stay the correct color for the life of the
+measurement. Existing measurement/label rendering, the distance-unit system,
+and the Section Box tool are untouched.
+
+## Other fixes made in scope
+
+- `refreshMeasurementLabels()` checked `viewer.measuringTool.measurements`,
+  which does not exist on `MeasuringTool` (the real array is
+  `viewer.scene.measurements`). This silently no-oped the custom
+  meters/inches label formatting for *all* measurements, old and new.
+  Fixed to reference `viewer.scene.measurements`, restoring the
+  `formatMeasurementDistance()` / `setMeasurementUnit()` behavior described
+  in the project brief.
+- The Measure button's `active` class was being added *before*
+  `startInsertion()`, which internally re-dispatches `cancel_insertions`
+  and immediately strips that class again. Reordered so `active` is applied
+  after insertion actually starts, and a `drop` listener on the final
+  marker now clears it again once the measurement is completed (previously
+  nothing ever cleared it for a 2-point measurement, since Potree does not
+  dispatch `insertion_finished` in this build).
+
+Both fixes are local to the measurement/label code path already covered by
+this change; nothing about Section Box, navigation, point-cloud loading, or
+settings was touched.
+
+## Testing performed
+
+No LAS/point-cloud data was provided in this task, so full raycasting
+end-to-end could not be exercised. What was verified, using the actual
+`potree.js` bundle from the supplied `PotreeConverter.zip` in a headless
+browser:
+
+- Page loads with no console errors; viewer, `measuringTool`, and
+  `volumeTool` all initialize.
+- Measure button opens/closes the mode menu; clicking outside closes it.
+- Section Box still starts and sets `ClipTask.SHOW_INSIDE`.
+- Settings panel, point budget/size sliders, background, camera mode
+  (perspective/orthographic), and EN/FR language toggle all still work.
+- Freehand: an unconstrained raw point round-trips unchanged.
+- Horizontal: using the brief's own worked example,
+  `P1=(10.25, 20.50, 5.75)` with raw `(18.40, 27.20, 9.10)` produces
+  `P2=(18.40, 27.20, 5.75)` — Z pinned to P1, X/Y free — confirmed live
+  across multiple simulated mouse positions.
+- Vertical: `P1=(10.25, 20.50, 5.75)` with raw `(18.40, 27.20, 12.30)`
+  produces `P2=(10.25, 20.50, 12.30)` — X/Y pinned to P1, Z free.
+- Sphere/edge/`measure.color` all report the correct mode color
+  (`#ff3232` / `#2f6fff` / `#22b14c`).
+- The Measure button activates on insertion start and deactivates when the
+  second marker is dropped.
+- Distance label reads correctly through the existing
+  `formatMeasurementDistance()` (e.g. `5.000 m` for a 3-4-5 triangle).
