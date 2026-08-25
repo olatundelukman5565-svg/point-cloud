@@ -500,9 +500,33 @@
     }
 
     function wireMeasurementConstraint(measure, mode) {
-      if (measure.spheres[0]) wireSphereConstraint(measure, mode, measure.spheres[0]);
+      if (measure.spheres[0]) {
+        wireSphereConstraint(measure, mode, measure.spheres[0]);
+        viewer.inputHandler.startDragging(measure.spheres[0]);
+      }
       measure.addEventListener("marker_added", (event) => {
         wireSphereConstraint(measure, mode, event.sphere);
+
+        // Pre-existing Potree bug (reproducible with zero customization,
+        // just calling startInsertion() directly): a new marker is added,
+        // and Potree's own insertionCallback - which runs during the mouseup
+        // event's CAPTURE phase, since it's registered with useCapture:true -
+        // calls startDragging() on it. But InputHandler's own onMouseUp is
+        // registered WITHOUT capture on the same element, so it fires
+        // *after* insertionCallback (capture-flagged listeners run before
+        // non-capture ones even on the exact same target) and unconditionally
+        // clears this.drag - wiping out the drag state insertionCallback just
+        // set up, in that same click. The net effect: the new marker never
+        // actually ends up following the mouse, forcing users to click and
+        // hold directly on it to move it - exactly the extra step reported.
+        //
+        // Fix: re-assert the drag one macrotask later (setTimeout 0), which
+        // runs only after the entire synchronous mouseup dispatch - capture
+        // and bubble listeners alike - has finished, so this is the last
+        // write to this.drag and it sticks.
+        setTimeout(() => {
+          viewer.inputHandler.startDragging(event.sphere);
+        }, 0);
       });
     }
 

@@ -130,10 +130,28 @@ and the Section Box tool are untouched.
   selecting/dragging/scaling the box works exactly as before; only a click
   that would otherwise hit *both* now prefers the measurement marker.
 
-These fixes are local to the measurement/label code path and one runtime
-patch scoped specifically to the invisible-box raycast bug; nothing about
-Section Box's own behavior, navigation, point-cloud loading, or settings was
-otherwise touched.
+- **Second marker didn't follow the mouse after the first click - had to
+  click-and-hold directly on the dot to move it.** This is also a
+  pre-existing Potree bug, reproducible by calling `startInsertion()`
+  directly with no customization at all. `MeasuringTool`'s internal
+  `insertionCallback` (which adds the next marker and starts dragging it)
+  is registered on the render canvas with `useCapture: true`, while
+  `InputHandler.onMouseUp` (which unconditionally clears the active drag)
+  is registered on the *same element* without capture. Capture-flagged
+  listeners fire before non-capture ones even on the exact same target, so
+  on every click, `onMouseUp` fires *after* `insertionCallback` and wipes
+  out the drag state it just set up, in that same click - the new marker
+  is left not actually following anything. Fixed by re-asserting the drag
+  one macrotask later (`setTimeout(..., 0)`), which runs only once the
+  entire synchronous mouseup dispatch - capture and bubble listeners alike -
+  has finished, so it's the last write and it sticks. Now: click the start
+  point, move the mouse with no button held, click the end point - no
+  re-grabbing the dot needed, for all three modes.
+
+These fixes are local to the measurement/label code path and two runtime
+patches scoped specifically to the invisible-box raycast bug and the
+drag-clearing race; nothing about Section Box's own behavior, navigation,
+point-cloud loading, or settings was otherwise touched.
 
 ## Testing performed
 
