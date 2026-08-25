@@ -94,10 +94,35 @@ and the Section Box tool are untouched.
   marker now clears it again once the measurement is completed (previously
   nothing ever cleared it for a 2-point measurement, since Potree does not
   dispatch `insertion_finished` in this build).
+- **The Horizontal/Vertical constraint only applied to the second marker.**
+  `startInsertion()` creates marker 0 and fires its `marker_added` event
+  *synchronously, before returning* - i.e. before the code wiring the
+  constraint even runs. Listening for `marker_added` alone therefore always
+  missed marker 0, so only the second point ever got constrained; dragging
+  the first point back afterward moved it completely freely and could break
+  an already-correct measurement. Fixed by wiring marker 0's already-created
+  sphere directly, and using `marker_added` only for every marker after
+  that. The constraint is now genuinely bidirectional: whichever marker you
+  drag - during initial placement or when re-editing a finished measurement
+  later - is constrained against whichever other marker you're *not*
+  currently dragging, using its current position as the anchor.
+- **Measurement markers became unclickable once a Section Box existed.**
+  This is a pre-existing bug in Potree itself, not something introduced by
+  this change: `BoxVolume.raycast()` always tests against its own solid box
+  mesh, even when that mesh is invisible - which it always is once the
+  Section Box is in clip mode (`this.box.visible = false`). An invisible,
+  active Section Box was therefore still intercepting clicks/drags aimed at
+  anything inside or behind it, including measurement spheres. Fixed with a
+  runtime patch to `Potree.BoxVolume.prototype.raycast` (nothing in
+  `libs/potree/potree.js` itself is touched) that skips the box's raycast
+  entirely while its box mesh is invisible, letting clicks pass through to
+  whatever is actually there. A normal, visible (non-clip) box is
+  unaffected and still behaves exactly as before.
 
-Both fixes are local to the measurement/label code path already covered by
-this change; nothing about Section Box, navigation, point-cloud loading, or
-settings was touched.
+These fixes are local to the measurement/label code path and one runtime
+patch scoped specifically to the invisible-box raycast bug; nothing about
+Section Box's own behavior, navigation, point-cloud loading, or settings was
+otherwise touched.
 
 ## Testing performed
 

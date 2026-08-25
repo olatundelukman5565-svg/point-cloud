@@ -432,53 +432,77 @@
     // marker's sphere to the raw point-cloud intersection under the mouse
     // (see Measure.addMarker's built-in 'drag' listener, which calls
     // measure.setPosition(index, intersection)). We don't touch that code;
-    // instead, for every marker after the first we attach an *additional*
-    // 'drag' listener on the same sphere. Because event listeners fire in
-    // the order they were registered, ours always runs right after Potree's
-    // built-in one, so we can read the just-set raw position and immediately
-    // overwrite it with the constrained coordinate via the same public
-    // measure.setPosition() API Potree itself uses. The stored measurement
-    // point therefore always holds the constrained coordinates - never just
-    // a visual approximation.
-    function wireMeasurementConstraint(measure, mode) {
-      measure.addEventListener("marker_added", (event) => {
-        const sphere = event.sphere;
-        const index = measure.spheres.indexOf(sphere);
+    // instead, for every marker we attach an *additional* 'drag' listener on
+    // the same sphere. Because event listeners fire in the order they were
+    // registered, ours always runs right after Potree's built-in one, so we
+    // can read the just-set raw position and immediately overwrite it with
+    // the constrained coordinate via the same public measure.setPosition()
+    // API Potree itself uses. The stored measurement point therefore always
+    // holds the constrained coordinates - never just a visual approximation.
+    //
+    // Bidirectional: Potree lets you grab and re-drag *either* marker at any
+    // time, not just during initial placement (e.g. after finishing, or
+    // after clicking a different tool and coming back). So the constraint
+    // isn't pinned to "index 0 is always the anchor" - whichever marker you
+    // are NOT currently dragging is the anchor for this drag, using its
+    // position at that moment. The very first placement of marker 0 (before
+    // marker 1 exists at all) is never constrained, since there's no anchor
+    // yet - that's the freely chosen starting point.
+    //
+    // Important timing detail: startInsertion() already creates marker 0 and
+    // fires its 'marker_added' event *synchronously, before returning* -
+    // i.e. before this function even gets called with the resulting
+    // `measure`. Listening for 'marker_added' alone would therefore always
+    // miss marker 0 and only ever wire marker 1, which looked like "the
+    // constraint only applies when you drag the second dot, not the first."
+    // So marker 0's already-created sphere is wired directly below, and
+    // 'marker_added' is only relied on for every marker after that.
+    function wireSphereConstraint(measure, mode, sphere) {
+      const index = measure.spheres.indexOf(sphere);
 
-        applyMeasurementColor(measure, mode);
+      applyMeasurementColor(measure, mode);
 
-        if (index === measure.maxMarkers - 1) {
-          sphere.addEventListener("drop", () => {
-            removeGuide();
-            finishMeasurement();
-          });
-        }
-
-        // The first marker is the freely chosen starting point (P1) - no
-        // constraint applies to it in any mode.
-        if (mode === "freehand" || index === 0) return;
-
-        if (mode === "horizontal" || mode === "vertical") {
-          createGuide(mode, measure.points[0].position, sphere, viewer.scene.view.position);
-        }
-
-        sphere.addEventListener("drag", () => {
-          const startPoint = measure.points[0] && measure.points[0].position;
-          const rawPoint = measure.points[index] && measure.points[index].position;
-          if (!startPoint || !rawPoint) return;
-
-          const constrained = rawPoint.clone();
-          if (mode === "horizontal") {
-            // P2 = (rawPoint.x, rawPoint.y, startPoint.z)
-            constrained.z = startPoint.z;
-          } else if (mode === "vertical") {
-            // P2 = (startPoint.x, startPoint.y, rawPoint.z)
-            constrained.x = startPoint.x;
-            constrained.y = startPoint.y;
-          }
-
-          measure.setPosition(index, constrained);
+      if (index === measure.maxMarkers - 1) {
+        sphere.addEventListener("drop", () => {
+          removeGuide();
+          finishMeasurement();
         });
+      } else {
+        sphere.addEventListener("drop", () => removeGuide());
+      }
+
+      if (mode === "freehand") return;
+
+      sphere.addEventListener("drag", () => {
+        const otherIndex = index === 0 ? 1 : 0;
+        const anchorPoint = measure.points[otherIndex] && measure.points[otherIndex].position;
+        const rawPoint = measure.points[index] && measure.points[index].position;
+        // No anchor yet means this is the very first marker still being
+        // freely placed - nothing to constrain against.
+        if (!anchorPoint || !rawPoint) return;
+
+        if (activeGuideDots.length === 0) {
+          createGuide(mode, anchorPoint, sphere, viewer.scene.view.position);
+        }
+
+        const constrained = rawPoint.clone();
+        if (mode === "horizontal") {
+          // dragged.z = anchor.z (x/y free)
+          constrained.z = anchorPoint.z;
+        } else if (mode === "vertical") {
+          // dragged.x/y = anchor.x/y (z free)
+          constrained.x = anchorPoint.x;
+          constrained.y = anchorPoint.y;
+        }
+
+        measure.setPosition(index, constrained);
+      });
+    }
+
+    function wireMeasurementConstraint(measure, mode) {
+      if (measure.spheres[0]) wireSphereConstraint(measure, mode, measure.spheres[0]);
+      measure.addEventListener("marker_added", (event) => {
+        wireSphereConstraint(measure, mode, event.sphere);
       });
     }
 
@@ -530,6 +554,24 @@
     viewer.measuringTool = new Potree.MeasuringTool(viewer);
     viewer.volumeTool = new Potree.VolumeTool(viewer);
     viewer.setClipTask(Potree.ClipTask.NONE);
+
+    // Bug fix (pre-existing in Potree, not introduced by the measurement
+    // changes): BoxVolume.raycast() always tests against its own solid box
+    // mesh, even when that mesh is invisible - which it always is once the
+    // Section Box is in clip mode (this.box.visible = false). That means an
+    // active, invisible Section Box still intercepts clicks/drags aimed at
+    // anything inside or behind it - including measurement marker spheres,
+    // which is what made them impossible to grab once a Section Box existed.
+    // Patched here at runtime (nothing in libs/potree/potree.js is touched):
+    // skip the box's own raycast entirely while it's invisible, so clicks
+    // pass through to whatever is actually there.
+    if (Potree.BoxVolume && Potree.BoxVolume.prototype.raycast) {
+      const originalBoxVolumeRaycast = Potree.BoxVolume.prototype.raycast;
+      Potree.BoxVolume.prototype.raycast = function (raycaster, intersects) {
+        if (!this.box.visible) return;
+        originalBoxVolumeRaycast.call(this, raycaster, intersects);
+      };
+    }
 
     setLanguage("en");
     setMeasurementUnit("m");
