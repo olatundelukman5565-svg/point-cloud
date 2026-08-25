@@ -63,6 +63,20 @@
     .settings-range { width:100%; height:4px; margin:5px 0 2px; accent-color:#42545d; cursor:pointer; }
     .client-utility-group .client-icon-button { width:58px; }
 
+    /* Floating per-item delete ("x") button that tracks a measurement or
+       Section Box on screen, so a single item can be removed without a
+       page refresh or a "clear all" action. */
+    .item-delete-button {
+      position:fixed; width:20px; height:20px; margin:-10px 0 0 -10px;
+      border-radius:50%; border:1px solid rgba(0,0,0,.15);
+      background:rgba(255,255,255,.94); color:#c0392b;
+      font-size:13px; font-weight:700; line-height:1;
+      display:flex; align-items:center; justify-content:center;
+      cursor:pointer; z-index:10005; padding:0;
+      box-shadow:0 2px 6px rgba(0,0,0,.28);
+    }
+    .item-delete-button:hover { background:#c0392b; color:#fff; }
+
     @media(max-width:700px){
       #client_bottom_tools { bottom:10px; }
       #client_settings_panel { left:auto; right:10px; transform:none; bottom:72px; width:245px; }
@@ -638,6 +652,141 @@
     });
 
     viewer.addEventListener("update", refreshMeasurementLabels);
+
+    // --- Per-item delete ("x") buttons for measurements and Section Boxes -
+    // lets the user remove a single item without a page refresh or a
+    // "clear all" action. Each button is a plain HTML element (not part of
+    // the 3D scene) whose screen position is recomputed every frame from
+    // the 3D object it belongs to.
+    const measurementDeleteButtons = new Map();
+    const volumeDeleteButtons = new Map();
+
+    function makeDeleteButton(onDelete) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "item-delete-button";
+      btn.title = "Delete";
+      btn.textContent = "×";
+      btn.style.display = "none";
+      btn.addEventListener("click", e => {
+        e.stopPropagation();
+        onDelete();
+      });
+      document.body.appendChild(btn);
+      return btn;
+    }
+
+    function worldToScreen(position, camera) {
+      // Reject points behind the camera using camera-space depth (a plain
+      // NDC z check after projection isn't reliable for that).
+      const camSpace = position.clone().applyMatrix4(camera.matrixWorldInverse);
+      if (camSpace.z > 0) return null;
+
+      const projected = position.clone().project(camera);
+      const rect = viewer.renderer.domElement.getBoundingClientRect();
+      return {
+        x: rect.left + (projected.x + 1) / 2 * rect.width,
+        y: rect.top + (-projected.y + 1) / 2 * rect.height
+      };
+    }
+
+    function addMeasurementDeleteButton(measure) {
+      if (measurementDeleteButtons.has(measure)) return;
+      const btn = makeDeleteButton(() => {
+        // If this measurement's marker is what's currently being dragged
+        // (e.g. deleted mid-placement), clear that drag state too so the
+        // next mouse move doesn't try to act on a now-removed sphere.
+        const drag = viewer.inputHandler.drag;
+        if (drag && drag.object && measure.spheres && measure.spheres.includes(drag.object)) {
+          viewer.inputHandler.drag = null;
+        }
+        viewer.scene.removeMeasurement(measure);
+      });
+      measurementDeleteButtons.set(measure, btn);
+    }
+
+    function removeMeasurementDeleteButton(measure) {
+      const btn = measurementDeleteButtons.get(measure);
+      if (btn) {
+        btn.remove();
+        measurementDeleteButtons.delete(measure);
+      }
+    }
+
+    function addVolumeDeleteButton(volume) {
+      if (volumeDeleteButtons.has(volume)) return;
+      const btn = makeDeleteButton(() => {
+        const drag = viewer.inputHandler.drag;
+        if (drag && drag.object === volume) {
+          viewer.inputHandler.drag = null;
+        }
+        viewer.scene.removeVolume(volume);
+      });
+      volumeDeleteButtons.set(volume, btn);
+    }
+
+    function removeVolumeDeleteButton(volume) {
+      const btn = volumeDeleteButtons.get(volume);
+      if (btn) {
+        btn.remove();
+        volumeDeleteButtons.delete(volume);
+      }
+    }
+
+    function updateDeleteButtonPositions() {
+      const camera = viewer.scene.getActiveCamera();
+
+      for (const [measure, btn] of measurementDeleteButtons) {
+        if (!measure.points || measure.points.length === 0) {
+          btn.style.display = "none";
+          continue;
+        }
+
+        // Anchor at the midpoint between the first and last marker (matches
+        // where Potree's own distance label sits), or the single marker's
+        // own position while only one has been placed so far.
+        let anchor;
+        if (measure.points.length >= 2) {
+          const a = measure.points[0].position;
+          const b = measure.points[measure.points.length - 1].position;
+          anchor = a.clone().add(b).multiplyScalar(0.5);
+        } else {
+          anchor = measure.points[0].position.clone();
+        }
+
+        const screen = worldToScreen(anchor, camera);
+        if (!screen) {
+          btn.style.display = "none";
+          continue;
+        }
+        btn.style.display = "flex";
+        btn.style.left = screen.x + "px";
+        btn.style.top = (screen.y - 28) + "px";
+      }
+
+      for (const [volume, btn] of volumeDeleteButtons) {
+        const screen = worldToScreen(volume.position, camera);
+        if (!screen) {
+          btn.style.display = "none";
+          continue;
+        }
+        btn.style.display = "flex";
+        btn.style.left = screen.x + "px";
+        btn.style.top = (screen.y - 40) + "px";
+      }
+    }
+
+    // Cover anything already in the scene (e.g. from a previously
+    // saved/loaded project) as well as everything created from here on.
+    for (const measure of viewer.scene.measurements) addMeasurementDeleteButton(measure);
+    for (const volume of viewer.scene.volumes) addVolumeDeleteButton(volume);
+
+    viewer.scene.addEventListener("measurement_added", e => addMeasurementDeleteButton(e.measurement));
+    viewer.scene.addEventListener("measurement_removed", e => removeMeasurementDeleteButton(e.measurement));
+    viewer.scene.addEventListener("volume_added", e => addVolumeDeleteButton(e.volume));
+    viewer.scene.addEventListener("volume_removed", e => removeVolumeDeleteButton(e.volume));
+
+    viewer.addEventListener("update", updateDeleteButtonPositions);
 
     const measureButton = document.getElementById("client_measure");
     const boxButton = document.getElementById("client_box");

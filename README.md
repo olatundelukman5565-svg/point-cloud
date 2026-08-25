@@ -70,6 +70,23 @@ that Potree's bundle doesn't actually export. It's removed as soon as the
 measurement finishes or is cancelled (e.g. switching to Section Box
 mid-drag), and never shows for Freehand mode.
 
+## Per-item delete ("x") buttons
+
+Every measurement and every Section Box now has a small floating "×"
+button that follows it on screen (positioned just above the distance
+label for a measurement, or above the box). Clicking it removes just
+that one item via Potree's own `viewer.scene.removeMeasurement()` /
+`removeVolume()` - no "clear all" button, no page refresh needed. This
+also covers stray/abandoned items (e.g. a measurement left over from
+switching tools mid-placement), since it's wired to the scene's own
+`measurement_added` / `volume_added` events and also sweeps whatever
+already exists in the scene at page load.
+
+The buttons are plain HTML elements (not part of the 3D scene) whose
+screen position is recomputed every frame from the object's 3D anchor;
+they hide automatically when that anchor is behind the camera or
+off-screen.
+
 ## Coloring
 
 Potree re-applies `measure.color` to every sphere/edge material on every
