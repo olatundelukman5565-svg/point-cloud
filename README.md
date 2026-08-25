@@ -48,6 +48,28 @@ coordinates. There is no separate "visual only" line.
 The start point (first click) is never constrained in any mode: it's the
 freely chosen reference the second point is measured against.
 
+## Visual guide while dragging
+
+The constraint above is applied to the real coordinates the whole time, but
+without any on-screen reference there was no way to *see* where "level" or
+"straight up" actually was while moving the mouse — the endpoint would
+always end up correct, but it felt like guesswork getting there. Once the
+start point is placed, Horizontal and Vertical modes now also draw a light
+dotted guide from it:
+
+- **Horizontal:** a dotted ring lying flat at the start point's elevation,
+  centered on it — aim the cursor at the ring instead of guessing where
+  level is.
+- **Vertical:** a dotted line running straight up and down through the
+  start point.
+
+The guide is built from plain sphere "dots" (reusing the same Mesh/geometry
+Potree already creates for real marker spheres, via an existing sphere's own
+`.constructor`) rather than lines, so it doesn't need any three.js classes
+that Potree's bundle doesn't actually export. It's removed as soon as the
+measurement finishes or is cancelled (e.g. switching to Section Box
+mid-drag), and never shows for Freehand mode.
+
 ## Coloring
 
 Potree re-applies `measure.color` to every sphere/edge material on every

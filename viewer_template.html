@@ -347,6 +347,83 @@
       }
     }
 
+    // --- Visual guide for Horizontal/Vertical modes ---------------------
+    //
+    // The coordinate constraint above is already real (see below), but
+    // without any on-screen reference the user has no way to *see* where
+    // "level" or "straight up" actually is while dragging - they end up
+    // aiming by trial and error even though the math always corrects the
+    // final position. This draws a light dotted guide from the start point
+    // - a ring lying flat at the start point's elevation for Horizontal, or
+    // a line running straight up/down through the start point for Vertical
+    // - so the user can aim at the guide instead of guessing.
+    //
+    // It's built out of plain sphere dots (reusing the exact Mesh/geometry
+    // machinery Potree already creates for real marker spheres, obtained
+    // via a template sphere's own .constructor) rather than lines, which
+    // avoids needing any three.js classes that Potree's bundle doesn't
+    // actually export.
+    // Dots are added straight into the measuring tool's own render scene
+    // (no wrapping container/group object - Potree doesn't export a plain
+    // THREE.Group/Object3D constructor to build one with, and a container
+    // isn't needed anyway since each dot is already independently
+    // positioned).
+    let activeGuideDots = [];
+
+    function removeGuide() {
+      if (activeGuideDots.length === 0) return;
+      for (const dot of activeGuideDots) viewer.measuringTool.scene.remove(dot);
+      activeGuideDots = [];
+    }
+
+    function createGuide(mode, startPoint, templateSphere, cameraPosition) {
+      removeGuide();
+
+      const dotGeometry = templateSphere.geometry;
+      const dotMaterial = templateSphere.material.clone();
+      const guideHex = mode === "horizontal" ? 0x2f6fff : 0x22b14c;
+      dotMaterial.color.set(guideHex);
+      dotMaterial.transparent = true;
+      dotMaterial.opacity = 0.45;
+
+      // Use viewer.scene.view.position rather than the live THREE camera's
+      // .position - the live camera only re-syncs from the view on the next
+      // render frame, so reading it here (synchronously, right as the user
+      // places the start point) can lag by a frame and read a stale value.
+      // view.position is the authoritative, always-current source.
+      const cameraDistance = cameraPosition.distanceTo(startPoint);
+      const size = Math.min(Math.max(cameraDistance * 0.15, 2), 300);
+      const dotScale = size * 0.05;
+
+      const addDot = (position) => {
+        const dot = new templateSphere.constructor(dotGeometry, dotMaterial);
+        dot.position.copy(position);
+        dot.scale.set(dotScale, dotScale, dotScale);
+        viewer.measuringTool.scene.add(dot);
+        activeGuideDots.push(dot);
+      };
+
+      if (mode === "horizontal") {
+        const segments = 32;
+        for (let i = 0; i < segments; i++) {
+          const angle = (i / segments) * Math.PI * 2;
+          const p = startPoint.clone();
+          p.x += Math.cos(angle) * size;
+          p.y += Math.sin(angle) * size;
+          addDot(p);
+        }
+      } else if (mode === "vertical") {
+        const steps = 16;
+        for (let i = 0; i <= steps; i++) {
+          if (i === Math.round(steps / 2)) continue; // skip the start point itself
+          const t = (i / steps) * 2 - 1; // -1..1
+          const p = startPoint.clone();
+          p.z += t * size;
+          addDot(p);
+        }
+      }
+    }
+
     // Wires the real 3D coordinate constraint for Horizontal/Vertical modes,
     // and detects when a 2-point measurement has been completed so the
     // toolbar button can deactivate itself.
@@ -371,12 +448,19 @@
         applyMeasurementColor(measure, mode);
 
         if (index === measure.maxMarkers - 1) {
-          sphere.addEventListener("drop", () => finishMeasurement());
+          sphere.addEventListener("drop", () => {
+            removeGuide();
+            finishMeasurement();
+          });
         }
 
         // The first marker is the freely chosen starting point (P1) - no
         // constraint applies to it in any mode.
         if (mode === "freehand" || index === 0) return;
+
+        if (mode === "horizontal" || mode === "vertical") {
+          createGuide(mode, measure.points[0].position, sphere, viewer.scene.view.position);
+        }
 
         sphere.addEventListener("drag", () => {
           const startPoint = measure.points[0] && measure.points[0].position;
@@ -399,6 +483,7 @@
     }
 
     function finishMeasurement() {
+      removeGuide();
       measureButton.classList.remove("active");
     }
 
@@ -495,6 +580,7 @@
     }
 
     viewer.addEventListener("cancel_insertions", () => {
+      removeGuide();
       measureButton.classList.remove("active");
       boxButton.classList.remove("active");
     });
