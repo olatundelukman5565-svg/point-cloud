@@ -562,14 +562,43 @@
     // active, invisible Section Box still intercepts clicks/drags aimed at
     // anything inside or behind it - including measurement marker spheres,
     // which is what made them impossible to grab once a Section Box existed.
-    // Patched here at runtime (nothing in libs/potree/potree.js is touched):
-    // skip the box's own raycast entirely while it's invisible, so clicks
-    // pass through to whatever is actually there.
-    if (Potree.BoxVolume && Potree.BoxVolume.prototype.raycast) {
-      const originalBoxVolumeRaycast = Potree.BoxVolume.prototype.raycast;
-      Potree.BoxVolume.prototype.raycast = function (raycaster, intersects) {
-        if (!this.box.visible) return;
-        originalBoxVolumeRaycast.call(this, raycaster, intersects);
+    //
+    // The first attempt at this fix made BoxVolume skip its own raycast
+    // entirely while invisible - too broad: the box can only ever be
+    // *selected* (and therefore show its scale/move handles, which live in
+    // TransformationTool's own separate scene) by first successfully being
+    // hit by a raycast, so that approach also made the box impossible to
+    // select or scale once in clip mode, which is always.
+    //
+    // Instead this patches InputHandler.getHoveredElements() (used for both
+    // hover and the click/drag target immediately after) to reorder its
+    // results: if the same ray hits both a measurement-tool object (a
+    // marker sphere or one of the aiming-guide dots) and a BoxVolume, the
+    // measurement object is moved to the front so it wins the click. Any
+    // other click - including directly on the box body when nothing else is
+    // there - is completely unaffected, so selecting/dragging/scaling the
+    // box still works exactly as before.
+    {
+      const originalGetHoveredElements = viewer.inputHandler.getHoveredElements.bind(viewer.inputHandler);
+      const isInMeasuringToolScene = (object) => {
+        for (let node = object; node; node = node.parent) {
+          if (node === viewer.measuringTool.scene) return true;
+        }
+        return false;
+      };
+      viewer.inputHandler.getHoveredElements = function () {
+        const hits = originalGetHoveredElements();
+        if (hits.length < 2) return hits;
+
+        const measurementIndex = hits.findIndex(h => isInMeasuringToolScene(h.object));
+        const boxIndex = hits.findIndex(h => h.object instanceof Potree.BoxVolume);
+
+        if (measurementIndex > 0 && boxIndex !== -1 && boxIndex < measurementIndex) {
+          const [measurementHit] = hits.splice(measurementIndex, 1);
+          hits.unshift(measurementHit);
+        }
+
+        return hits;
       };
     }
 

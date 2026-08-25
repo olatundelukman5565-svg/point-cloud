@@ -112,12 +112,23 @@ and the Section Box tool are untouched.
   mesh, even when that mesh is invisible - which it always is once the
   Section Box is in clip mode (`this.box.visible = false`). An invisible,
   active Section Box was therefore still intercepting clicks/drags aimed at
-  anything inside or behind it, including measurement spheres. Fixed with a
-  runtime patch to `Potree.BoxVolume.prototype.raycast` (nothing in
-  `libs/potree/potree.js` itself is touched) that skips the box's raycast
-  entirely while its box mesh is invisible, letting clicks pass through to
-  whatever is actually there. A normal, visible (non-clip) box is
-  unaffected and still behaves exactly as before.
+  anything inside or behind it, including measurement spheres.
+
+  The first fix attempt made `BoxVolume.raycast()` skip itself entirely
+  while invisible - too broad: the box can only ever be *selected* (which
+  is what makes its scale/move handles from `TransformationTool` appear) by
+  first being successfully hit by a raycast, so that also made the box
+  impossible to select or scale once in clip mode, i.e. always. That
+  regression was reported back and is fixed here.
+
+  The actual fix instead patches `InputHandler.getHoveredElements()` (used
+  for hover and for the click/drag target immediately after) to reorder its
+  results: if the same click hits both a measurement-tool object (a marker
+  sphere or an aiming-guide dot) and a `BoxVolume`, the measurement object
+  is moved to the front so it wins. Every other click - including directly
+  on the box body when nothing else is there - is unaffected, so
+  selecting/dragging/scaling the box works exactly as before; only a click
+  that would otherwise hit *both* now prefers the measurement marker.
 
 These fixes are local to the measurement/label code path and one runtime
 patch scoped specifically to the invisible-box raycast bug; nothing about
